@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bell sound samples</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: clamp(1.5rem, 5vw, 4rem);
+      background: #f7f8fa;
+      color: #2b2f36;
+      font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      font-weight: 200;
+    }
+    h1 { font-size: clamp(2rem, 6vw, 3rem); font-weight: 100; margin: 0 0 .5rem; }
+    p { margin: 0 0 2rem; color: #6b7280; }
+    .sound { margin-bottom: 2rem; }
+    .sound button {
+      background: none;
+      border: 0;
+      padding: 0;
+      font: inherit;
+      font-size: 1.6rem;
+      color: #2b2f36;
+      text-decoration: underline;
+      text-underline-offset: .35em;
+      text-decoration-thickness: 1px;
+      cursor: pointer;
+    }
+    .sound span { display: block; margin-top: .4rem; color: #6b7280; font-size: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Bell sounds</h1>
+  <p>Press a name to hear it. Turn your volume up a little first.</p>
+
+  <div class="sound"><button type="button" data-sound="chime">Soft chime</button><span>A light, gentle "ting" that fades slowly.</span></div>
+  <div class="sound"><button type="button" data-sound="temple">Temple bell</button><span>A deep, warm "bong" with a long hum.</span></div>
+  <div class="sound"><button type="button" data-sound="desk">Desk bell</button><span>A bright "ding-ding", hard to miss.</span></div>
+
+  <script>
+    // Each bell is built from simple tones made by the browser (Web Audio).
+    // No sound files are used. Every bell is about 2 to 3 seconds long.
+
+    // One tone that starts at "when", rings, then fades away over "decay" seconds.
+    function tone(ctx, out, freq, when, peak, decay) {
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, when);
+      gain.gain.linearRampToValueAtTime(peak, when + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, when + decay);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(when);
+      osc.stop(when + decay + 0.05);
+    }
+
+    var BELLS = {
+      // Two light, high notes, one after the other
+      chime: function (ctx, out, t) {
+        tone(ctx, out, 1568, t,        0.30, 2.9);
+        tone(ctx, out, 3136, t,        0.06, 1.5);
+        tone(ctx, out, 1319, t + 0.28, 0.30, 2.7);
+        tone(ctx, out, 2638, t + 0.28, 0.06, 1.5);
+      },
+      // One deep note with bell-like extra tones and a long fade
+      temple: function (ctx, out, t) {
+        tone(ctx, out, 196,        t, 0.35, 3.0);
+        tone(ctx, out, 196 * 2.0,  t, 0.18, 2.8);
+        tone(ctx, out, 196 * 2.76, t, 0.12, 2.2);
+        tone(ctx, out, 196 * 5.4,  t, 0.04, 1.4);
+      },
+      // Two quick bright strikes
+      desk: function (ctx, out, t) {
+        [0, 0.25].forEach(function (d) {
+          tone(ctx, out, 2093,        t + d, 0.28, 2.4);
+          tone(ctx, out, 2093 * 2.76, t + d, 0.12, 1.4);
+          tone(ctx, out, 2093 * 5.4,  t + d, 0.04, 0.8);
+        });
+      }
+    };
+
+    var ctx = null;
+    var current = null;   // the bell that is ringing now, so a new press can replace it
+
+    function play(name) {
+      if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === "suspended") ctx.resume();
+      if (current) current.stop();               // never two bells at once
+      var out = ctx.createGain();
+      out.connect(ctx.destination);
+      BELLS[name](ctx, out, ctx.currentTime + 0.02);
+      current = {
+        stop: function () {
+          out.gain.cancelScheduledValues(ctx.currentTime);
+          out.gain.setValueAtTime(0, ctx.currentTime);
+        }
+      };
+    }
+
+    document.querySelectorAll("button[data-sound]").forEach(function (b) {
+      b.addEventListener("click", function () { play(b.getAttribute("data-sound")); });
+    });
+  </script>
+</body>
+</html>

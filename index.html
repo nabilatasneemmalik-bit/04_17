@@ -28,15 +28,12 @@
       overflow: hidden;
       border-radius: 2px;
     }
-    /* Coloured shape standing in for the painting, blurred */
-    .shape {
+    /* The whole painting fits in this space: not stretched, not cut off */
+    .art img {
+      display: block;
       width: 100%;
       height: 100%;
-      background:
-        radial-gradient(circle at 65% 35%, #f4c9a8 0 18%, transparent 19%),
-        linear-gradient(160deg, #a9c4dc, #dfe9f2 55%, #f3e6dc);
-      filter: blur(22px);
-      transform: scale(1.15);
+      object-fit: contain;
     }
     .panel { flex: 1 1 50%; }
     .time {
@@ -67,6 +64,18 @@
       text-decoration-thickness: 1px;
       cursor: default;
     }
+    .details { margin-top: 2.5rem; }
+    .details p { margin: 0; overflow-wrap: anywhere; }
+    .details .title { font-size: 1.8rem; font-weight: 200; }
+    .details .artist, .details .year { color: #6b7280; font-size: 1.05rem; margin-top: .3rem; }
+    .details a {
+      display: inline-block;
+      margin-top: 1.2rem;
+      color: #5a6270;
+      text-decoration: underline;
+      text-underline-offset: .35em;
+      text-decoration-thickness: 1px;
+    }
     @media (max-width: 700px) {
       .screen { flex-direction: column; min-height: 0; }
       .art { width: 100%; flex: none; max-height: none; }
@@ -78,19 +87,22 @@
 </head>
 <body>
   <main class="screen">
-    <div class="art"><div class="shape"></div></div>
-    <div class="panel">
-      <p class="time" id="time">25:00</p>
+    <div class="art"><img id="painting" alt="Painting"></div>
+    <div class="panel" id="panel">
+      <p class="time" id="time">00:10</p>
       <div class="line"><span id="fill"></span></div>
-      <div class="actions">
+      <div class="actions" id="actions">
         <button type="button" id="main">Start</button>
         <button type="button" id="reset">Reset</button>
       </div>
     </div>
   </main>
   <script>
-    var TOTAL = 25 * 60 * 1000;   // always 25 minutes, in milliseconds
-    var state = "idle";           // idle, running or paused
+    // TEST SETTING: 10 seconds. Change back to 25 * 60 * 1000 (and the 00:10 in the page) for the real 25 minutes.
+    var TOTAL = 10 * 1000;        // length of the timer, in milliseconds
+    // Testing shortcut: open the page with ?fast on the end and time runs 60 times faster
+    var SPEED = location.search.indexOf("fast") !== -1 ? 60 : 1;
+    var state = "idle";           // idle, running, paused or finished
     var remaining = TOTAL;        // time left while idle or paused
     var endTime = 0;              // the clock time when the countdown hits zero
     var timer = null;
@@ -99,9 +111,126 @@
     var fillEl = document.getElementById("fill");
     var mainBtn = document.getElementById("main");
     var resetBtn = document.getElementById("reset");
+    var imgEl = document.getElementById("painting");
+    var panelEl = document.getElementById("panel");
+    var detailsEl = null;
+    var painting = null;          // the painting for this session: image and details from one Met record
+    var loadId = 0;               // so an old, slow request can never replace a newer painting
+
+    // ---- Temple bell (made by the browser, no sound files) ----
+    // It is booked on the browser's sound clock when the timer starts or resumes, so it rings on time
+    // even if this tab is in the background. Pause, Reset and Restart session cancel it.
+    var audioCtx = null;
+    var bell = null;
+
+    function tone(ctx, out, freq, when, peak, decay) {
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, when);
+      gain.gain.linearRampToValueAtTime(peak, when + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, when + decay);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(when);
+      osc.stop(when + decay + 0.05);
+    }
+
+    function playTempleBell(ctx, out, t) {
+      tone(ctx, out, 196,        t, 0.35, 3.0);
+      tone(ctx, out, 196 * 2.0,  t, 0.18, 2.8);
+      tone(ctx, out, 196 * 2.76, t, 0.12, 2.2);
+      tone(ctx, out, 196 * 5.4,  t, 0.04, 1.4);
+    }
+
+    function bellStop() {
+      if (!bell) return;
+      var old = bell;
+      bell = null;
+      old.gain.cancelScheduledValues(audioCtx.currentTime);
+      old.gain.setTargetAtTime(0, audioCtx.currentTime, 0.02);   // quick fade, no click
+      setTimeout(function () { old.disconnect(); }, 300);
+    }
+
+    function bellBook(seconds) {      // ring once, "seconds" from now
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        bellStop();
+        var out = audioCtx.createGain();
+        out.connect(audioCtx.destination);
+        playTempleBell(audioCtx, out, audioCtx.currentTime + seconds);
+        bell = out;
+      } catch (e) { /* no sound available: the timer still works */ }
+    }
+    // ------------------------------------------------------------
+
+    // ---- The Met Museum painting ----
+    var MET = "https://collectionapi.metmuseum.org/public/collection/";
+    var paintingCount = 0;        // how many paintings the Met search can reach
+
+    function getJson(url) {
+      return fetch(url).then(function (r) { return r.json(); });
+    }
+
+    // Picks a random painting until one is public domain and has an image
+    function pickPainting() {
+      var search = MET + "v1.1/search?medium=Paintings&hasImages=true&limit=1";
+      var counted = paintingCount
+        ? Promise.resolve()
+        : getJson(search).then(function (d) { paintingCount = Math.min(d.total, 10000); });  // the search reaches the first 10,000
+      return counted.then(function () {
+        var offset = Math.floor(Math.random() * paintingCount);
+        return getJson(search + "&offset=" + offset);
+      }).then(function (d) {
+        return getJson(MET + "v1/objects/" + d.objectIDs[0]);
+      }).then(function (o) {
+        if (o.isPublicDomain && o.primaryImageSmall && o.objectURL) return o;
+        return pickPainting();
+      });
+    }
+
+    function loadPainting() {
+      var id = ++loadId;
+      painting = null;
+      imgEl.removeAttribute("src");
+      pickPainting().then(function (o) {
+        if (id !== loadId) return;     // a newer painting was asked for
+        painting = {
+          title: o.title || "Unknown",
+          artist: o.artistDisplayName || "Unknown",
+          year: o.objectDate || "Unknown",
+          link: o.objectURL
+        };
+        imgEl.src = o.primaryImageSmall;
+        if (state === "finished") showDetails();
+      });
+    }
+
+    // Only called at 00:00. Before that, none of this text exists on the page.
+    function showDetails() {
+      if (!painting || detailsEl) return;
+      detailsEl = document.createElement("div");
+      detailsEl.className = "details";
+      [["title", painting.title], ["artist", painting.artist], ["year", painting.year]].forEach(function (x) {
+        var p = document.createElement("p");
+        p.className = x[0];
+        p.textContent = x[1];
+        detailsEl.appendChild(p);
+      });
+      var a = document.createElement("a");
+      a.href = painting.link;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = "Read about this painting";
+      detailsEl.appendChild(a);
+      panelEl.appendChild(detailsEl);
+    }
+    // ----------------------------------
 
     function timeLeft() {
-      return state === "running" ? Math.max(0, endTime - Date.now()) : remaining;
+      return state === "running" ? Math.max(0, (endTime - Date.now()) * SPEED) : remaining;
     }
 
     function show() {
@@ -112,24 +241,48 @@
       fillEl.style.width = ((TOTAL - left) / TOTAL * 100) + "%";
     }
 
+    function finish() {
+      clearInterval(timer);
+      timer = null;
+      state = "finished";
+      remaining = 0;
+      show();                                  // 00:00, never lower
+      mainBtn.textContent = "Restart session";
+      resetBtn.hidden = true;
+      showDetails();
+    }
+
     function tick() {
+      if (state === "running" && timeLeft() <= 0) finish();
+      else show();
+    }
+
+    function reset(restart) {
+      clearInterval(timer);
+      timer = null;
+      state = "idle";
+      remaining = TOTAL;
+      bellStop();                         // Reset or Restart session: silence the bell
+      if (detailsEl) { detailsEl.remove(); detailsEl = null; }
+      if (restart) loadPainting();        // Restart session: a new painting. Reset keeps the same one.
+      resetBtn.hidden = false;
+      mainBtn.textContent = "Start";
       show();
-      if (state === "running" && timeLeft() <= 0) {
-        clearInterval(timer);   // stop at 00:00, nothing else happens
-        timer = null;
-      }
     }
 
     mainBtn.addEventListener("click", function () {
-      if (state === "running" && timeLeft() <= 0) return;   // at 00:00 nothing happens
+      if (state === "finished") { reset(true); return; }        // Restart session
+      if (state === "running" && timeLeft() <= 0) { finish(); return; }
       if (state === "running") {            // Pause
         remaining = timeLeft();
+        bellStop();                       // paused: the bell is cancelled
         state = "paused";
         clearInterval(timer);
         timer = null;
         mainBtn.textContent = "Resume";
       } else if (timeLeft() > 0) {          // Start or Resume
-        endTime = Date.now() + remaining;
+        endTime = Date.now() + remaining / SPEED;
+        bellBook(remaining / SPEED / 1000);
         state = "running";
         mainBtn.textContent = "Pause";
         timer = setInterval(tick, 250);
@@ -137,17 +290,12 @@
       show();
     });
 
-    resetBtn.addEventListener("click", function () {
-      clearInterval(timer);
-      timer = null;
-      state = "idle";
-      remaining = TOTAL;
-      mainBtn.textContent = "Start";
-      show();
-    });
+    resetBtn.addEventListener("click", function () { reset(false); });
 
     // Catch up straight away when you come back to the tab
     document.addEventListener("visibilitychange", tick);
+
+    loadPainting();
   </script>
 </body>
 </html>
