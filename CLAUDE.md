@@ -41,3 +41,8 @@
 - Always work on your working branch. Never push to or switch to main.
 - Do not merge branches. I merge pull requests myself on GitHub.
 - Before every commit and push, say which branch you are on. If it is main, stop and ask me.
+
+## Design
+- Chosen design: **Morning Mist**.
+- Design file: `mockups/a-morning-mist.html`.
+- Look: white page, extra-thin sans-serif letters, painting on the left and timer on the right (stacked on a phone), buttons as plain underlined text.
