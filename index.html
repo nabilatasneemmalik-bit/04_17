@@ -27,13 +27,29 @@
       max-height: 70vh;
       overflow: hidden;
       border-radius: 2px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
-    /* The whole painting fits in this space: not stretched, not cut off */
+    .note {
+      margin: 0;
+      padding: 1.5rem;
+      text-align: center;
+      color: #6b7280;
+      font-size: 1.05rem;
+      line-height: 1.5;
+    }
+    /* The frame is cut exactly to the size the painting is shown at (set in the script).
+       Anything blurred stays inside it, so the edges are clean. */
+    .frame { overflow: hidden; width: 0; height: 0; }
+    /* Strongly blurred by default, so the painting can never show sharp by accident.
+       The script then sets --blur and --zoom from the time left. */
     .art img {
       display: block;
       width: 100%;
       height: 100%;
-      object-fit: contain;
+      filter: blur(var(--blur, 40px));
+      transform: scale(var(--zoom, 1.6));
     }
     .panel { flex: 1 1 50%; }
     .time {
@@ -87,9 +103,9 @@
 </head>
 <body>
   <main class="screen">
-    <div class="art"><img id="painting" alt="Painting"></div>
+    <div class="art" id="art"><p class="note" id="note" hidden></p><div class="frame" id="frame"><img id="painting" alt="Painting"></div></div>
     <div class="panel" id="panel">
-      <p class="time" id="time">00:10</p>
+      <p class="time" id="time">25:00</p>
       <div class="line"><span id="fill"></span></div>
       <div class="actions" id="actions">
         <button type="button" id="main">Start</button>
@@ -98,10 +114,7 @@
     </div>
   </main>
   <script>
-    // TEST SETTING: 10 seconds. Change back to 25 * 60 * 1000 (and the 00:10 in the page) for the real 25 minutes.
-    var TOTAL = 10 * 1000;        // length of the timer, in milliseconds
-    // Testing shortcut: open the page with ?fast on the end and time runs 60 times faster
-    var SPEED = location.search.indexOf("fast") !== -1 ? 60 : 1;
+    var TOTAL = 25 * 60 * 1000;   // length of the timer: always 25 minutes, in milliseconds
     var state = "idle";           // idle, running, paused or finished
     var remaining = TOTAL;        // time left while idle or paused
     var endTime = 0;              // the clock time when the countdown hits zero
@@ -112,6 +125,9 @@
     var mainBtn = document.getElementById("main");
     var resetBtn = document.getElementById("reset");
     var imgEl = document.getElementById("painting");
+    var frameEl = document.getElementById("frame");
+    var artEl = document.getElementById("art");
+    var MAX_BLUR = 0.06;          // strongest blur, as a share of the painting's size
     var panelEl = document.getElementById("panel");
     var detailsEl = null;
     var painting = null;          // the painting for this session: image and details from one Met record
@@ -170,12 +186,39 @@
     var MET = "https://collectionapi.metmuseum.org/public/collection/";
     var paintingCount = 0;        // how many paintings the Met search can reach
 
-    function getJson(url) {
-      return fetch(url).then(function (r) { return r.json(); });
+    var MAX_TRIES = 5;            // different paintings to try before giving up
+    var WAIT = 10000;             // how long to wait for the Met, in milliseconds
+    var noteEl = document.getElementById("note");
+    var FRIENDLY = "We couldn\u2019t load a painting right now. You can still use the timer. Refresh the page to try again.";
+
+    function getJson(url) {       // fails if the Met is slow, or answers with an error
+      var ctl = new AbortController();
+      var timeout = setTimeout(function () { ctl.abort(); }, WAIT);
+      return fetch(url, { signal: ctl.signal }).then(function (r) {
+        if (!r.ok) throw new Error("The Met answered with an error");
+        return r.json();
+      }).then(function (d) {
+        clearTimeout(timeout);
+        return d;
+      }, function (e) {
+        clearTimeout(timeout);
+        throw e;
+      });
     }
 
-    // Picks a random painting until one is public domain and has an image
-    function pickPainting() {
+    // Loads the image out of sight first. Resolves true if it is a good picture, false if it is broken.
+    function checkImage(url) {
+      return new Promise(function (resolve, reject) {
+        var im = new Image();
+        var timeout = setTimeout(function () { im.src = ""; reject(new Error("Image too slow")); }, WAIT);
+        im.onload = function () { clearTimeout(timeout); resolve(true); };
+        im.onerror = function () { clearTimeout(timeout); resolve(false); };
+        im.src = url;
+      });
+    }
+
+    // One random painting. Resolves with its record, or null if it can't be used (so another is tried).
+    function pickOne() {
       var search = MET + "v1.1/search?medium=Paintings&hasImages=true&limit=1";
       var counted = paintingCount
         ? Promise.resolve()
@@ -184,17 +227,35 @@
         var offset = Math.floor(Math.random() * paintingCount);
         return getJson(search + "&offset=" + offset);
       }).then(function (d) {
+        if (!d.objectIDs || !d.objectIDs.length) return null;
         return getJson(MET + "v1/objects/" + d.objectIDs[0]);
       }).then(function (o) {
-        if (o.isPublicDomain && o.primaryImageSmall && o.objectURL) return o;
-        return pickPainting();
+        var usable = o && o.isPublicDomain && o.primaryImageSmall && o.objectURL && /painting/i.test((o.classification || "") + " " + (o.objectName || ""));
+        if (!usable) return null;
+        return checkImage(o.primaryImageSmall).then(function (good) { return good ? o : null; });
       });
     }
+
+    // Tries up to MAX_TRIES different paintings. Fails if the Met has a problem, or none of them is usable.
+    function pickPainting() {
+      var tries = 0;
+      function next() {
+        if (tries >= MAX_TRIES) return Promise.reject(new Error("No usable painting"));
+        tries++;
+        return pickOne().then(function (o) { return o || next(); });
+      }
+      return next();
+    }
+
+    function showNote(text) { noteEl.textContent = text; noteEl.hidden = false; }
+    function hideNote() { noteEl.hidden = true; }
 
     function loadPainting() {
       var id = ++loadId;
       painting = null;
+      frameEl.style.width = frameEl.style.height = "0";   // nothing shows until the new painting has loaded
       imgEl.removeAttribute("src");
+      showNote("Loading painting\u2026");
       pickPainting().then(function (o) {
         if (id !== loadId) return;     // a newer painting was asked for
         painting = {
@@ -205,6 +266,9 @@
         };
         imgEl.src = o.primaryImageSmall;
         if (state === "finished") showDetails();
+      }, function () {
+        if (id !== loadId) return;
+        showNote(FRIENDLY);
       });
     }
 
@@ -229,8 +293,33 @@
     }
     // ----------------------------------
 
+    // Cut the frame to the size the whole painting is shown at (fits the area, not stretched)
+    function layoutPainting() {
+      var nw = imgEl.naturalWidth, nh = imgEl.naturalHeight;
+      if (!nw || !nh) return;
+      var k = Math.min(artEl.clientWidth / nw, artEl.clientHeight / nh);
+      hideNote();
+      frameEl.style.width = nw * k + "px";
+      frameEl.style.height = nh * k + "px";
+      applyBlur(timeLeft());
+    }
+
+    // Blur follows the time left compared with where the timer started: strong at the start, none at 00:00
+    function applyBlur(left) {
+      var size = Math.min(frameEl.clientWidth, frameEl.clientHeight);
+      if (!size) {                  // no painting showing yet: keep the strong default blur
+        frameEl.style.removeProperty("--blur");
+        frameEl.style.removeProperty("--zoom");
+        return;
+      }
+      var blur = size * MAX_BLUR * (left / TOTAL);
+      var zoom = size > 0 ? size / (size - 4 * blur) : 1;   // hides the soft rim inside the frame
+      frameEl.style.setProperty("--blur", blur + "px");
+      frameEl.style.setProperty("--zoom", zoom);
+    }
+
     function timeLeft() {
-      return state === "running" ? Math.max(0, (endTime - Date.now()) * SPEED) : remaining;
+      return state === "running" ? Math.max(0, endTime - Date.now()) : remaining;
     }
 
     function show() {
@@ -239,6 +328,13 @@
       var m = Math.floor(secs / 60), s = secs % 60;
       timeEl.textContent = (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
       fillEl.style.width = ((TOTAL - left) / TOTAL * 100) + "%";
+      applyBlur(left);
+    }
+
+    function smooth() {            // keeps the blur moving smoothly while the timer runs
+      if (state !== "running") return;
+      show();
+      requestAnimationFrame(smooth);
     }
 
     function finish() {
@@ -281,11 +377,12 @@
         timer = null;
         mainBtn.textContent = "Resume";
       } else if (timeLeft() > 0) {          // Start or Resume
-        endTime = Date.now() + remaining / SPEED;
-        bellBook(remaining / SPEED / 1000);
+        endTime = Date.now() + remaining;
+        bellBook(remaining / 1000);
         state = "running";
         mainBtn.textContent = "Pause";
         timer = setInterval(tick, 250);
+        requestAnimationFrame(smooth);
       }
       show();
     });
@@ -295,6 +392,14 @@
     // Catch up straight away when you come back to the tab
     document.addEventListener("visibilitychange", tick);
 
+    imgEl.addEventListener("load", layoutPainting);
+    imgEl.addEventListener("error", function () {   // safety net: never leave a broken image showing
+      if (!imgEl.hasAttribute("src")) return;
+      painting = null;
+      frameEl.style.width = frameEl.style.height = "0";
+      showNote(FRIENDLY);
+    });
+    window.addEventListener("resize", layoutPainting);
     loadPainting();
   </script>
 </body>
