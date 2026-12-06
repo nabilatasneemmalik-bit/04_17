@@ -38,6 +38,7 @@
       filter: blur(22px);
       transform: scale(1.15);
     }
+    .shape.sharp { filter: none; transform: none; }
     .panel { flex: 1 1 50%; }
     .time {
       font-size: clamp(4rem, 10vw, 8rem);
@@ -67,6 +68,18 @@
       text-decoration-thickness: 1px;
       cursor: default;
     }
+    .details { margin-top: 2.5rem; }
+    .details p { margin: 0; }
+    .details .title { font-size: 1.8rem; font-weight: 200; }
+    .details .artist, .details .year { color: #6b7280; font-size: 1.05rem; margin-top: .3rem; }
+    .details a {
+      display: inline-block;
+      margin-top: 1.2rem;
+      color: #5a6270;
+      text-decoration: underline;
+      text-underline-offset: .35em;
+      text-decoration-thickness: 1px;
+    }
     @media (max-width: 700px) {
       .screen { flex-direction: column; min-height: 0; }
       .art { width: 100%; flex: none; max-height: none; }
@@ -78,11 +91,11 @@
 </head>
 <body>
   <main class="screen">
-    <div class="art"><div class="shape"></div></div>
-    <div class="panel">
+    <div class="art"><div class="shape" id="shape"></div></div>
+    <div class="panel" id="panel">
       <p class="time" id="time">25:00</p>
       <div class="line"><span id="fill"></span></div>
-      <div class="actions">
+      <div class="actions" id="actions">
         <button type="button" id="main">Start</button>
         <button type="button" id="reset">Reset</button>
       </div>
@@ -90,7 +103,9 @@
   </main>
   <script>
     var TOTAL = 25 * 60 * 1000;   // always 25 minutes, in milliseconds
-    var state = "idle";           // idle, running or paused
+    // Testing shortcut: open the page with ?fast on the end and time runs 60 times faster
+    var SPEED = location.search.indexOf("fast") !== -1 ? 60 : 1;
+    var state = "idle";           // idle, running, paused or finished
     var remaining = TOTAL;        // time left while idle or paused
     var endTime = 0;              // the clock time when the countdown hits zero
     var timer = null;
@@ -99,9 +114,12 @@
     var fillEl = document.getElementById("fill");
     var mainBtn = document.getElementById("main");
     var resetBtn = document.getElementById("reset");
+    var shapeEl = document.getElementById("shape");
+    var panelEl = document.getElementById("panel");
+    var detailsEl = null;
 
     function timeLeft() {
-      return state === "running" ? Math.max(0, endTime - Date.now()) : remaining;
+      return state === "running" ? Math.max(0, (endTime - Date.now()) * SPEED) : remaining;
     }
 
     function show() {
@@ -112,16 +130,46 @@
       fillEl.style.width = ((TOTAL - left) / TOTAL * 100) + "%";
     }
 
+    function finish() {
+      clearInterval(timer);
+      timer = null;
+      state = "finished";
+      remaining = 0;
+      show();                                  // 00:00, never lower
+      shapeEl.classList.add("sharp");
+      mainBtn.textContent = "Restart session";
+      resetBtn.hidden = true;
+      // Made-up text for now. Real details come in a later step.
+      detailsEl = document.createElement("div");
+      detailsEl.className = "details";
+      detailsEl.innerHTML =
+        '<p class="title">Painting name</p>' +
+        '<p class="artist">Artist name</p>' +
+        '<p class="year">Year</p>' +
+        '<a href="https://www.metmuseum.org/" target="_blank" rel="noopener">Read about this painting</a>';
+      panelEl.appendChild(detailsEl);
+    }
+
     function tick() {
+      if (state === "running" && timeLeft() <= 0) finish();
+      else show();
+    }
+
+    function reset() {
+      clearInterval(timer);
+      timer = null;
+      state = "idle";
+      remaining = TOTAL;
+      shapeEl.classList.remove("sharp");
+      if (detailsEl) { detailsEl.remove(); detailsEl = null; }
+      resetBtn.hidden = false;
+      mainBtn.textContent = "Start";
       show();
-      if (state === "running" && timeLeft() <= 0) {
-        clearInterval(timer);   // stop at 00:00, nothing else happens
-        timer = null;
-      }
     }
 
     mainBtn.addEventListener("click", function () {
-      if (state === "running" && timeLeft() <= 0) return;   // at 00:00 nothing happens
+      if (state === "finished") { reset(); return; }        // Restart session
+      if (state === "running" && timeLeft() <= 0) { finish(); return; }
       if (state === "running") {            // Pause
         remaining = timeLeft();
         state = "paused";
@@ -129,7 +177,7 @@
         timer = null;
         mainBtn.textContent = "Resume";
       } else if (timeLeft() > 0) {          // Start or Resume
-        endTime = Date.now() + remaining;
+        endTime = Date.now() + remaining / SPEED;
         state = "running";
         mainBtn.textContent = "Pause";
         timer = setInterval(tick, 250);
@@ -137,14 +185,7 @@
       show();
     });
 
-    resetBtn.addEventListener("click", function () {
-      clearInterval(timer);
-      timer = null;
-      state = "idle";
-      remaining = TOTAL;
-      mainBtn.textContent = "Start";
-      show();
-    });
+    resetBtn.addEventListener("click", reset);
 
     // Catch up straight away when you come back to the tab
     document.addEventListener("visibilitychange", tick);
