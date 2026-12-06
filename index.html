@@ -105,7 +105,7 @@
   <main class="screen">
     <div class="art" id="art"><p class="note" id="note" hidden></p><div class="frame" id="frame"><img id="painting" alt="Painting"></div></div>
     <div class="panel" id="panel">
-      <p class="time" id="time">25:00</p>
+      <p class="time" id="time">00:10</p>
       <div class="line"><span id="fill"></span></div>
       <div class="actions" id="actions">
         <button type="button" id="main">Start</button>
@@ -114,7 +114,8 @@
     </div>
   </main>
   <script>
-    var TOTAL = 25 * 60 * 1000;   // length of the timer: always 25 minutes, in milliseconds
+    // TEST SETTING: 10 seconds. Change back to 25 * 60 * 1000 (and the 00:10 in the page) for the real 25 minutes.
+    var TOTAL = 10 * 1000;        // length of the timer, in milliseconds
     var state = "idle";           // idle, running, paused or finished
     var remaining = TOTAL;        // time left while idle or paused
     var endTime = 0;              // the clock time when the countdown hits zero
