@@ -28,17 +28,13 @@
       overflow: hidden;
       border-radius: 2px;
     }
-    /* Coloured shape standing in for the painting, blurred */
-    .shape {
+    /* The whole painting fits in this space: not stretched, not cut off */
+    .art img {
+      display: block;
       width: 100%;
       height: 100%;
-      background:
-        radial-gradient(circle at 65% 35%, #f4c9a8 0 18%, transparent 19%),
-        linear-gradient(160deg, #a9c4dc, #dfe9f2 55%, #f3e6dc);
-      filter: blur(22px);
-      transform: scale(1.15);
+      object-fit: contain;
     }
-    .shape.sharp { filter: none; transform: none; }
     .panel { flex: 1 1 50%; }
     .time {
       font-size: clamp(4rem, 10vw, 8rem);
@@ -69,7 +65,7 @@
       cursor: default;
     }
     .details { margin-top: 2.5rem; }
-    .details p { margin: 0; }
+    .details p { margin: 0; overflow-wrap: anywhere; }
     .details .title { font-size: 1.8rem; font-weight: 200; }
     .details .artist, .details .year { color: #6b7280; font-size: 1.05rem; margin-top: .3rem; }
     .details a {
@@ -91,7 +87,7 @@
 </head>
 <body>
   <main class="screen">
-    <div class="art"><div class="shape" id="shape"></div></div>
+    <div class="art"><img id="painting" alt="Painting"></div>
     <div class="panel" id="panel">
       <p class="time" id="time">00:10</p>
       <div class="line"><span id="fill"></span></div>
@@ -115,9 +111,11 @@
     var fillEl = document.getElementById("fill");
     var mainBtn = document.getElementById("main");
     var resetBtn = document.getElementById("reset");
-    var shapeEl = document.getElementById("shape");
+    var imgEl = document.getElementById("painting");
     var panelEl = document.getElementById("panel");
     var detailsEl = null;
+    var painting = null;          // the painting for this session: image and details from one Met record
+    var loadId = 0;               // so an old, slow request can never replace a newer painting
 
     // ---- Temple bell (made by the browser, no sound files) ----
     // It is booked on the browser's sound clock when the timer starts or resumes, so it rings on time
@@ -168,6 +166,69 @@
     }
     // ------------------------------------------------------------
 
+    // ---- The Met Museum painting ----
+    var MET = "https://collectionapi.metmuseum.org/public/collection/";
+    var paintingCount = 0;        // how many paintings the Met search can reach
+
+    function getJson(url) {
+      return fetch(url).then(function (r) { return r.json(); });
+    }
+
+    // Picks a random painting until one is public domain and has an image
+    function pickPainting() {
+      var search = MET + "v1.1/search?medium=Paintings&hasImages=true&limit=1";
+      var counted = paintingCount
+        ? Promise.resolve()
+        : getJson(search).then(function (d) { paintingCount = Math.min(d.total, 10000); });  // the search reaches the first 10,000
+      return counted.then(function () {
+        var offset = Math.floor(Math.random() * paintingCount);
+        return getJson(search + "&offset=" + offset);
+      }).then(function (d) {
+        return getJson(MET + "v1/objects/" + d.objectIDs[0]);
+      }).then(function (o) {
+        if (o.isPublicDomain && o.primaryImageSmall && o.objectURL) return o;
+        return pickPainting();
+      });
+    }
+
+    function loadPainting() {
+      var id = ++loadId;
+      painting = null;
+      imgEl.removeAttribute("src");
+      pickPainting().then(function (o) {
+        if (id !== loadId) return;     // a newer painting was asked for
+        painting = {
+          title: o.title || "Unknown",
+          artist: o.artistDisplayName || "Unknown",
+          year: o.objectDate || "Unknown",
+          link: o.objectURL
+        };
+        imgEl.src = o.primaryImageSmall;
+        if (state === "finished") showDetails();
+      });
+    }
+
+    // Only called at 00:00. Before that, none of this text exists on the page.
+    function showDetails() {
+      if (!painting || detailsEl) return;
+      detailsEl = document.createElement("div");
+      detailsEl.className = "details";
+      [["title", painting.title], ["artist", painting.artist], ["year", painting.year]].forEach(function (x) {
+        var p = document.createElement("p");
+        p.className = x[0];
+        p.textContent = x[1];
+        detailsEl.appendChild(p);
+      });
+      var a = document.createElement("a");
+      a.href = painting.link;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = "Read about this painting";
+      detailsEl.appendChild(a);
+      panelEl.appendChild(detailsEl);
+    }
+    // ----------------------------------
+
     function timeLeft() {
       return state === "running" ? Math.max(0, (endTime - Date.now()) * SPEED) : remaining;
     }
@@ -186,18 +247,9 @@
       state = "finished";
       remaining = 0;
       show();                                  // 00:00, never lower
-      shapeEl.classList.add("sharp");
       mainBtn.textContent = "Restart session";
       resetBtn.hidden = true;
-      // Made-up text for now. Real details come in a later step.
-      detailsEl = document.createElement("div");
-      detailsEl.className = "details";
-      detailsEl.innerHTML =
-        '<p class="title">Painting name</p>' +
-        '<p class="artist">Artist name</p>' +
-        '<p class="year">Year</p>' +
-        '<a href="https://www.metmuseum.org/" target="_blank" rel="noopener">Read about this painting</a>';
-      panelEl.appendChild(detailsEl);
+      showDetails();
     }
 
     function tick() {
@@ -205,21 +257,21 @@
       else show();
     }
 
-    function reset() {
+    function reset(restart) {
       clearInterval(timer);
       timer = null;
       state = "idle";
       remaining = TOTAL;
       bellStop();                         // Reset or Restart session: silence the bell
-      shapeEl.classList.remove("sharp");
       if (detailsEl) { detailsEl.remove(); detailsEl = null; }
+      if (restart) loadPainting();        // Restart session: a new painting. Reset keeps the same one.
       resetBtn.hidden = false;
       mainBtn.textContent = "Start";
       show();
     }
 
     mainBtn.addEventListener("click", function () {
-      if (state === "finished") { reset(); return; }        // Restart session
+      if (state === "finished") { reset(true); return; }        // Restart session
       if (state === "running" && timeLeft() <= 0) { finish(); return; }
       if (state === "running") {            // Pause
         remaining = timeLeft();
@@ -238,10 +290,12 @@
       show();
     });
 
-    resetBtn.addEventListener("click", reset);
+    resetBtn.addEventListener("click", function () { reset(false); });
 
     // Catch up straight away when you come back to the tab
     document.addEventListener("visibilitychange", tick);
+
+    loadPainting();
   </script>
 </body>
 </html>
