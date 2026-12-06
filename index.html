@@ -119,6 +119,55 @@
     var panelEl = document.getElementById("panel");
     var detailsEl = null;
 
+    // ---- Temple bell (made by the browser, no sound files) ----
+    // It is booked on the browser's sound clock when the timer starts or resumes, so it rings on time
+    // even if this tab is in the background. Pause, Reset and Restart session cancel it.
+    var audioCtx = null;
+    var bell = null;
+
+    function tone(ctx, out, freq, when, peak, decay) {
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, when);
+      gain.gain.linearRampToValueAtTime(peak, when + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, when + decay);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(when);
+      osc.stop(when + decay + 0.05);
+    }
+
+    function playTempleBell(ctx, out, t) {
+      tone(ctx, out, 196,        t, 0.35, 3.0);
+      tone(ctx, out, 196 * 2.0,  t, 0.18, 2.8);
+      tone(ctx, out, 196 * 2.76, t, 0.12, 2.2);
+      tone(ctx, out, 196 * 5.4,  t, 0.04, 1.4);
+    }
+
+    function bellStop() {
+      if (!bell) return;
+      var old = bell;
+      bell = null;
+      old.gain.cancelScheduledValues(audioCtx.currentTime);
+      old.gain.setTargetAtTime(0, audioCtx.currentTime, 0.02);   // quick fade, no click
+      setTimeout(function () { old.disconnect(); }, 300);
+    }
+
+    function bellBook(seconds) {      // ring once, "seconds" from now
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        bellStop();
+        var out = audioCtx.createGain();
+        out.connect(audioCtx.destination);
+        playTempleBell(audioCtx, out, audioCtx.currentTime + seconds);
+        bell = out;
+      } catch (e) { /* no sound available: the timer still works */ }
+    }
+    // ------------------------------------------------------------
+
     function timeLeft() {
       return state === "running" ? Math.max(0, (endTime - Date.now()) * SPEED) : remaining;
     }
@@ -161,6 +210,7 @@
       timer = null;
       state = "idle";
       remaining = TOTAL;
+      bellStop();                         // Reset or Restart session: silence the bell
       shapeEl.classList.remove("sharp");
       if (detailsEl) { detailsEl.remove(); detailsEl = null; }
       resetBtn.hidden = false;
@@ -173,12 +223,14 @@
       if (state === "running" && timeLeft() <= 0) { finish(); return; }
       if (state === "running") {            // Pause
         remaining = timeLeft();
+        bellStop();                       // paused: the bell is cancelled
         state = "paused";
         clearInterval(timer);
         timer = null;
         mainBtn.textContent = "Resume";
       } else if (timeLeft() > 0) {          // Start or Resume
         endTime = Date.now() + remaining / SPEED;
+        bellBook(remaining / SPEED / 1000);
         state = "running";
         mainBtn.textContent = "Pause";
         timer = setInterval(tick, 250);
