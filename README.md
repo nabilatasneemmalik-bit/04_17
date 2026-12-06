@@ -16,8 +16,6 @@ The painting starts out very blurry. As the time counts down, it gets a little c
 
 The name, artist and year stay hidden until the timer finishes, so it's a little surprise each time.
 
-> **Note about the timer length:** the timer is currently set to **10 seconds** so it is quick to test. It is meant to be 25 minutes. To change it back, edit the line marked `TEST SETTING` in `index.html`.
-
 ## Where the paintings come from
 
 Every painting, and every detail you see, comes from the Met's free [Collection API](https://metmuseum.github.io/). The app only uses paintings that the Met says are in the public domain and that have an image.

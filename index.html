@@ -105,7 +105,7 @@
   <main class="screen">
     <div class="art" id="art"><p class="note" id="note" hidden></p><div class="frame" id="frame"><img id="painting" alt="Painting"></div></div>
     <div class="panel" id="panel">
-      <p class="time" id="time">00:10</p>
+      <p class="time" id="time">25:00</p>
       <div class="line"><span id="fill"></span></div>
       <div class="actions" id="actions">
         <button type="button" id="main">Start</button>
@@ -114,10 +114,7 @@
     </div>
   </main>
   <script>
-    // TEST SETTING: 10 seconds. Change back to 25 * 60 * 1000 (and the 00:10 in the page) for the real 25 minutes.
-    var TOTAL = 10 * 1000;        // length of the timer, in milliseconds
-    // Testing shortcut: open the page with ?fast on the end and time runs 60 times faster
-    var SPEED = location.search.indexOf("fast") !== -1 ? 60 : 1;
+    var TOTAL = 25 * 60 * 1000;   // length of the timer: always 25 minutes, in milliseconds
     var state = "idle";           // idle, running, paused or finished
     var remaining = TOTAL;        // time left while idle or paused
     var endTime = 0;              // the clock time when the countdown hits zero
@@ -322,7 +319,7 @@
     }
 
     function timeLeft() {
-      return state === "running" ? Math.max(0, (endTime - Date.now()) * SPEED) : remaining;
+      return state === "running" ? Math.max(0, endTime - Date.now()) : remaining;
     }
 
     function show() {
@@ -380,8 +377,8 @@
         timer = null;
         mainBtn.textContent = "Resume";
       } else if (timeLeft() > 0) {          // Start or Resume
-        endTime = Date.now() + remaining / SPEED;
-        bellBook(remaining / SPEED / 1000);
+        endTime = Date.now() + remaining;
+        bellBook(remaining / 1000);
         state = "running";
         mainBtn.textContent = "Pause";
         timer = setInterval(tick, 250);
