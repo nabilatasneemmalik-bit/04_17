@@ -53,6 +53,7 @@
       margin: 1.5rem 0;
       max-width: 20rem;
     }
+    .line span { display: block; height: 1px; width: 0; background: #2b2f36; }
     .actions { display: flex; gap: 2rem; }
     .actions button {
       background: none;
@@ -79,13 +80,74 @@
   <main class="screen">
     <div class="art"><div class="shape"></div></div>
     <div class="panel">
-      <p class="time">25:00</p>
-      <div class="line"></div>
+      <p class="time" id="time">25:00</p>
+      <div class="line"><span id="fill"></span></div>
       <div class="actions">
-        <button type="button">Start</button>
-        <button type="button">Reset</button>
+        <button type="button" id="main">Start</button>
+        <button type="button" id="reset">Reset</button>
       </div>
     </div>
   </main>
+  <script>
+    var TOTAL = 25 * 60 * 1000;   // always 25 minutes, in milliseconds
+    var state = "idle";           // idle, running or paused
+    var remaining = TOTAL;        // time left while idle or paused
+    var endTime = 0;              // the clock time when the countdown hits zero
+    var timer = null;
+
+    var timeEl = document.getElementById("time");
+    var fillEl = document.getElementById("fill");
+    var mainBtn = document.getElementById("main");
+    var resetBtn = document.getElementById("reset");
+
+    function timeLeft() {
+      return state === "running" ? Math.max(0, endTime - Date.now()) : remaining;
+    }
+
+    function show() {
+      var left = timeLeft();
+      var secs = Math.ceil(left / 1000);
+      var m = Math.floor(secs / 60), s = secs % 60;
+      timeEl.textContent = (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+      fillEl.style.width = ((TOTAL - left) / TOTAL * 100) + "%";
+    }
+
+    function tick() {
+      show();
+      if (state === "running" && timeLeft() <= 0) {
+        clearInterval(timer);   // stop at 00:00, nothing else happens
+        timer = null;
+      }
+    }
+
+    mainBtn.addEventListener("click", function () {
+      if (state === "running" && timeLeft() <= 0) return;   // at 00:00 nothing happens
+      if (state === "running") {            // Pause
+        remaining = timeLeft();
+        state = "paused";
+        clearInterval(timer);
+        timer = null;
+        mainBtn.textContent = "Resume";
+      } else if (timeLeft() > 0) {          // Start or Resume
+        endTime = Date.now() + remaining;
+        state = "running";
+        mainBtn.textContent = "Pause";
+        timer = setInterval(tick, 250);
+      }
+      show();
+    });
+
+    resetBtn.addEventListener("click", function () {
+      clearInterval(timer);
+      timer = null;
+      state = "idle";
+      remaining = TOTAL;
+      mainBtn.textContent = "Start";
+      show();
+    });
+
+    // Catch up straight away when you come back to the tab
+    document.addEventListener("visibilitychange", tick);
+  </script>
 </body>
 </html>
